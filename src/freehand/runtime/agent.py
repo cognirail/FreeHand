@@ -217,6 +217,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "pricing_per_token": None,
     "context_window": None,
     "shell_environment_policy": None,
+    "bash_sandbox": None,
     "send_reasoning": "auto",
     "request_extra": None,
     "accounts": None,
@@ -257,6 +258,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "context_window": "the model's context window in tokens, shown to you in the status line; null = not shown",
         "shell_environment_policy": "Subprocess env filter: inherit (all|core|none), "
                                     "ignore_default_excludes, exclude, include_only, set",
+        "bash_sandbox": "argv prefix every bash command runs under, e.g. [\"srt\", \"--settings\", \"srt.json\", "
+                        "\"--\"]; null = run bash directly",
         "send_reasoning": "openai-chat: auto | true | false: send earlier reasoning back where the model expects it",
         "request_extra": "openai-chat: extra request fields for the service, e.g. {\"reasoning\": {\"effort\": \"high\"}}",
         "retry_budget_s": "optional cap on accumulated retry waits per model call, excluding request time; "
@@ -269,6 +272,15 @@ DEFAULT_CONFIG: dict[str, Any] = {
                     "requested as gw/gpt-6-astra@team-a (LiteLLM deployment names); null = the gateway picks",
     },
 }
+
+def _sandbox_prefix(raw: Any) -> list[str]:
+    """The `bash_sandbox` setting as an argv prefix; anything but a non-empty list of strings is refused."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or not raw or not all(isinstance(a, str) and a for a in raw):
+        raise ValueError(f"bash_sandbox must be a non-empty list of strings, got {raw!r}")
+    return raw
+
 
 def tool_specs(user: str = "root") -> list[dict[str, Any]]:
     """The one tool, bash. Its description names the account commands run as (root in most task containers)."""
@@ -1509,12 +1521,16 @@ class Agent:
             blocked = self.pre_bash_hook(cmd)
             if blocked:
                 return f"bash: blocked by hook: {blocked}"
+        try:
+            sandbox = _sandbox_prefix(self.cfg.get("bash_sandbox"))
+        except ValueError as exc:
+            return f"bash: {exc}; the command was not run"
         t1 = now()
         shell = shutil.which("bash") or shutil.which("sh") or "bash"
         with open(outfile, "wb") as f:
             f.write(f"$ {cmd}\n".encode())
             f.flush()
-            argv = [shell, "-lc", cmd]
+            argv = [*sandbox, shell, "-lc", cmd]
             p = subprocess.Popen(argv, cwd=cwd, stdout=f, stderr=subprocess.STDOUT,
                                  stdin=subprocess.DEVNULL, start_new_session=True, env=env)
             with self._cancel_lock:

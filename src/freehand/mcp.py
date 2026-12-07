@@ -270,7 +270,11 @@ class Client:
 
 
 def _socket_path(name: str, spec: dict[str, Any]) -> Path:
-    """Stable Unix socket path for a persistent stdio server (changes when its command, args or env change)."""
+    """Stable Unix socket path for a persistent stdio server (changes when its command, args or env change).
+    An explicit "socket" in the spec wins: a daemon started outside a sandbox sees secrets the sandboxed caller's
+    environment lacks, so the two would otherwise compute different paths."""
+    if isinstance(spec.get("socket"), str) and spec["socket"]:
+        return Path(spec["socket"])
     sig = hashlib.sha256(json.dumps({
         "command": spec.get("command"), "args": spec.get("args") or [],
         "cwd": spec.get("cwd"), "env": {str(k): expand(v) for k, v in sorted((spec.get("env") or {}).items())},
@@ -310,6 +314,12 @@ def serve_daemon(name: str, spec: dict[str, Any], idle_s: float = DAEMON_IDLE_S)
     """Keep one stdio MCP server alive behind a 0600 Unix domain socket until idle for *idle_s* seconds."""
     if not hasattr(socket, "AF_UNIX"):
         return 1
+    raw_allowed = spec.get("allowed_tools")
+    if raw_allowed is not None and not (isinstance(raw_allowed, list) and all(isinstance(t, str) for t in raw_allowed)):
+        print(f"allowed_tools of {name} must be a list of tool names.", file=sys.stderr)
+        return 2
+    # Enforced here, outside any sandbox the caller runs in: the caller's own checks are the caller's to skip.
+    allowed = set(raw_allowed) if raw_allowed is not None else None
     sock_path = _socket_path(name, spec)
     sock_path.unlink(missing_ok=True)
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -324,7 +334,9 @@ def serve_daemon(name: str, spec: dict[str, Any], idle_s: float = DAEMON_IDLE_S)
     lock = threading.Lock()
     last_active = time.time()
     try:
-        with Client(name, {**spec, "persistent": False}) as client:
+        # a daemon started for a worker lives as long as the worker and waits as long as its slowest tool
+        idle_s = float(spec.get("idle_s") or idle_s)
+        with Client(name, {**spec, "persistent": False}, timeout=float(spec.get("timeout_s") or TIMEOUT_S)) as client:
             while time.time() - last_active < idle_s:
                 try:
                     conn, _ = srv.accept()
@@ -346,10 +358,15 @@ def serve_daemon(name: str, spec: dict[str, Any], idle_s: float = DAEMON_IDLE_S)
                             if op == "ping":
                                 reply: dict[str, Any] = {"ok": True}
                             elif op == "tools":
-                                reply = {"tools": client.tools()}
+                                reply = {"tools": [t for t in client.tools()
+                                                   if allowed is None or t.get("name") in allowed]}
                             elif op == "call":
-                                reply = {"result": client.call(str(req.get("tool") or ""),
-                                                               dict(req.get("arguments") or {}))}
+                                tool = str(req.get("tool") or "")
+                                if allowed is not None and tool not in allowed:
+                                    reply = {"error": f"tool {tool!r} of {name} is not allowed here; "
+                                                      f"allowed: {', '.join(sorted(allowed)) or 'none'}"}
+                                else:
+                                    reply = {"result": client.call(tool, dict(req.get("arguments") or {}))}
                             elif op == "stop":
                                 conn.sendall(b'{"ok":true}\n')
                                 break
