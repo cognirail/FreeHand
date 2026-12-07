@@ -393,12 +393,17 @@ class PersistentClient:
         self.sock = _socket_path(name, spec)
 
     def _ensure(self) -> None:
+        # spawn: false — connect only; whoever registered the server keeps it running (e.g. outside a sandbox)
+        spawn = self.spec.get("spawn", True) is not False
         if self.sock.exists():
             try:
                 _sock_call(self.sock, {"op": "ping"}, timeout=2.0)
                 return
             except (OSError, McpError, ValueError):
-                self.sock.unlink(missing_ok=True)
+                if spawn:
+                    self.sock.unlink(missing_ok=True)
+        if not spawn:
+            raise McpError(f"the persistent server {self.name} is not running (spawn: false)")
         subprocess.Popen([sys.executable, "-m", "freehand", "mcp", "_daemon", self.name],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)

@@ -104,3 +104,17 @@ def test_a_malformed_allow_list_does_not_start_the_daemon(tmp_path):
             "allowed_tools": "echo"}
     assert mcp.serve_daemon("files", spec) == 2
     assert not (tmp_path / "x.sock").exists()
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_spawn_false_reports_a_missing_daemon_instead_of_starting_one(monkeypatch, stale):
+    sock = Path(tempfile.mkdtemp(dir="/tmp")) / "x.sock"          # tmp_path is too long for a socket on macOS
+    if stale:                                        # a socket file left behind by a daemon that has exited
+        s = socket.socket(socket.AF_UNIX)
+        s.bind(str(sock))
+        s.close()
+    monkeypatch.setattr(mcp.subprocess, "Popen", lambda *a, **k: pytest.fail("must not start a daemon"))
+    client = mcp.PersistentClient("files", {"command": "x", "persistent": True, "spawn": False, "socket": str(sock)})
+    with pytest.raises(mcp.McpError, match="not running"), client:
+        pass
+    assert sock.exists() == stale                    # left for its owner, not unlinked from inside a sandbox
