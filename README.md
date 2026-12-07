@@ -1,3 +1,12 @@
+> **cognirail fork 分支结构**
+>
+> - `main`：只做 sync fork，与上游一致，不放我们的提交。
+> - `fix/*`：从 `origin/main` 拉，向上游提 PR；提完即进 `justin-main-base`。
+> - `justin-main-base`：`main` + fix + 适配层 + 末尾的基线提交（空提交，trailer `Justin-Base` 记录坐在哪个 `main` 上）。
+> - `justin-main`：压在 `justin-main-base` 上做二开。
+>
+> 同步与本地浅仓的做法按 justin-core 的 justin-fork skill；本仓不做格式化与 lint，代码照上游风格写。
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-header-dark.svg?v=bold-2">
