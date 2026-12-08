@@ -148,6 +148,25 @@ def test_the_persons_own_instructions_come_before_the_projects(tmp_path, isolate
     assert "always answer in French" in session.context_block(tmp_path, project=False)   # theirs, whatever the folder
 
 
+def test_skill_paths_add_skills_kept_elsewhere_and_a_bad_value_stops_the_command_line(tmp_path, isolated_home):
+    single = tmp_path / "kept" / "code-style"                 # one skill directory
+    single.mkdir(parents=True)
+    (single / "SKILL.md").write_text("---\nname: code-style\ndescription: How we write code\n---\nbody\n")
+    many = tmp_path / "pack"                                  # a directory of skills
+    (many / "lint").mkdir(parents=True)
+    (many / "lint" / "SKILL.md").write_text("---\ndescription: Lint rules\n---\n")
+    isolated_home.mkdir(parents=True, exist_ok=True)
+    (isolated_home / "config.json").write_text(json.dumps({"skill_paths": [str(single), str(many)]}))
+
+    found = session.skills(tmp_path, project=False)
+    assert [(s["name"], s["path"]) for s in found] == [
+        ("code-style", str(single / "SKILL.md")), ("lint", str(many / "lint" / "SKILL.md"))]
+
+    (isolated_home / "config.json").write_text(json.dumps({"skill_paths": "nope"}))
+    with pytest.raises(session.SettingsError, match="skill_paths must be a list"):
+        session.read_settings()
+
+
 def test_skills_are_named_with_their_description_and_the_projects_only_in_a_trusted_folder(
         tmp_path, isolated_home, capsys, monkeypatch):
     mine = isolated_home / "skills" / "release"

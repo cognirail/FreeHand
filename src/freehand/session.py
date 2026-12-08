@@ -179,6 +179,9 @@ def read_settings() -> dict[str, Any]:
         validate(data.get("compaction"))
     except ValueError as exc:
         raise SettingsError(f"{path}: {exc}") from None
+    paths = data.get("skill_paths", [])
+    if not isinstance(paths, list) or not all(isinstance(p, str) and p for p in paths):
+        raise SettingsError(f"{path}: skill_paths must be a list of directory paths.")
     return data
 
 
@@ -1018,8 +1021,9 @@ def front_matter(text: str) -> dict[str, str]:
 
 
 def skill_dirs(cwd: Path, project: bool = True) -> list[Path]:
-    """Where skills are looked for: the person's own, then (in a folder they trust) the repository's and cwd's."""
-    dirs = [auth.home() / "skills"]
+    """Where skills are looked for: the person's own, those named in the skill_paths setting (a skill directory or a
+    directory of skills, kept where they are), then (in a folder they trust) the repository's and cwd's."""
+    dirs = [auth.home() / "skills"] + [Path(p).expanduser() for p in load_settings().get("skill_paths", [])]
     if project:
         cwd = cwd.resolve()
         for base in dict.fromkeys([git_root(cwd) or cwd, cwd]):
@@ -1032,7 +1036,8 @@ def skills(cwd: Path, project: bool = True) -> list[dict[str, str]]:
     description. One entry per name; a later directory (the project's) replaces an earlier one (the person's)."""
     found: dict[str, dict[str, str]] = {}
     for root in skill_dirs(cwd, project):
-        for f in sorted(root.glob("*/SKILL.md")) if root.is_dir() else []:
+        own = root / "SKILL.md"
+        for f in ([own] if own.is_file() else sorted(root.glob("*/SKILL.md"))) if root.is_dir() else []:
             try:
                 meta = front_matter(f.read_text(encoding="utf-8", errors="replace")[:8000])
             except OSError:
